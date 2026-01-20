@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Карта курьера - Холмогорова 25А</title>
+    <!-- Подключаем Leaflet CSS (карты) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        /* ВСЁ CSS ЗДЕСЬ */
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            height: 100vh;
+        }
+        
+        #app {
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+        
+        .header {
+            background: white;
+            padding: 16px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        
+        .map-container {
+            flex: 1;
+            position: relative;
+        }
+        
+        #map {
+            width: 100%;
+            height: 100%;
+        }
+        
+        /* Остальные стили... */
+        .sidebar {
+            position: absolute;
+            top: 0;
+            right: -100%;
+            width: 90%;
+            max-width: 400px;
+            height: 100%;
+            background: white;
+            transition: right 0.3s ease;
+            box-shadow: -2px 0 10px rgba(0,0,0,0.1);
+            overflow-y: auto;
+        }
+        
+        .sidebar.active {
+            right: 0;
+        }
+        
+        .floating-btn {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            width: 56px;
+            height: 56px;
+            background: #667eea;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.4);
+            border: none;
+            font-size: 24px;
+            z-index: 1000;
+        }
+        
+        .building-card {
+            background: #f8f9fa;
+            border-radius: 10px;
+            padding: 12px;
+            margin: 8px;
+            border-left: 4px solid #667eea;
+        }
+        
+        .note-form {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(0,0,0,0.5);
+            z-index: 2000;
+            align-items: center;
+            justify-content: center;
+        }
+        
+        .note-form.active {
+            display: flex;
+        }
+    </style>
+</head>
+<body>
+    <!-- ВЕСЬ HTML ЗДЕСЬ -->
+    <div id="app">
+        <div class="header">
+            <h1>📍 Карта курьера</h1>
+            <p>Холмогорова 25А • Радиус: <span id="radius-value">1</span> км</p>
+        </div>
+        
+        <div class="map-container">
+            <div id="map"></div>
+            <button class="floating-btn" id="menu-btn">📝</button>
+        </div>
+        
+        <div class="sidebar" id="sidebar">
+            <div style="padding: 16px; border-bottom: 1px solid #eee;">
+                <h2>🏢 Дома в радиусе</h2>
+                <button onclick="closeSidebar()" style="float:right; background:none; border:none; font-size:24px;">×</button>
+            </div>
+            <div id="buildings-list"></div>
+        </div>
+        
+        <div class="note-form" id="note-form">
+            <div style="background: white; padding: 20px; border-radius: 12px; width: 90%; max-width: 400px;">
+                <h3>📝 Добавить заметку</h3>
+                <textarea id="note-text" style="width:100%; padding:12px; margin:12px 0; border:2px solid #ddd; border-radius:8px;" 
+                          placeholder="Код домофона, проблемы с лифтом и т.д." rows="4"></textarea>
+                <div style="display: flex; gap: 8px;">
+                    <button onclick="saveNote()" style="flex:1; padding:12px; background:#667eea; color:white; border:none; border-radius:8px;">
+                        💾 Сохранить
+                    </button>
+                    <button onclick="closeNoteForm()" style="flex:1; padding:12px; background:#6c757d; color:white; border:none; border-radius:8px;">
+                        ❌ Отмена
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ПОДКЛЮЧАЕМ Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <!-- ВЕСЬ НАШ JAVASCRIPT ЗДЕСЬ -->
+    <script>
+        // КОНФИГУРАЦИЯ
+        const CONFIG = {
+            center: [55.855, 37.575], // Координаты Холмогорова 25А
+            zoom: 16,
+            radius: 1000 // 1 км в метрах
+        };
+        
+        // ПЕРЕМЕННЫЕ
+        let map, circle, currentBuilding = null;
+        let notes = JSON.parse(localStorage.getItem('courier-notes')) || {};
+        
+        // ИНИЦИАЛИЗАЦИЯ КАРТЫ
+        function initMap() {
+            map = L.map('map').setView(CONFIG.center, CONFIG.zoom);
+            
+            // Используем OpenStreetMap (бесплатно)
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap'
+            }).addTo(map);
+            
+            // Круг радиуса
+            circle = L.circle(CONFIG.center, {
+                radius: CONFIG.radius,
+                color: '#667eea',
+                fillColor: '#667eea',
+                fillOpacity: 0.1
+            }).addTo(map);
+            
+            // Основной адрес
+            L.marker(CONFIG.center)
+                .addTo(map)
+                .bindPopup('<b>🏠 Ваш адрес</b><br>Холмогорова 25А')
+                .openPopup();
+            
+            // Генерируем дома
+            generateBuildings();
+            updateBuildingsList();
+            
+            // GPS определение (если разрешит пользователь)
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition((pos) => {
+                    const userPos = [pos.coords.latitude, pos.coords.longitude];
+                    L.marker(userPos)
+                        .addTo(map)
+                        .bindPopup('<b>📍 Вы здесь</b>')
+                        .openPopup();
+                });
+            }
+        }
+        
+        // ГЕНЕРАЦИЯ ТЕСТОВЫХ ДОМОВ
+        function generateBuildings() {
+            // Тестовые здания вокруг адреса
+            const buildings = [
+                { id: '1', name: 'Холмогорова 23', coords: [55.8548, 37.5745], address: 'ул. Холмогорова, 23' },
+                { id: '2', name: 'Холмогорова 25', coords: [55.8552, 37.5758], address: 'ул. Холмогорова, 25' },
+                { id: '3', name: 'Холмогорова 27', coords: [55.8555, 37.5765], address: 'ул. Холмогорова, 27' },
+                { id: '4', name: 'Соседняя 12', coords: [55.8535, 37.5730], address: 'ул. Соседняя, 12' },
+                { id: '5', name: 'Соседняя 14', coords: [55.8560, 37.5770], address: 'ул. Соседняя, 14' },
+                { id: '6', name: 'Дом 29', coords: [55.8565, 37.5775], address: 'ул. Холмогорова, 29' }
+            ];
+            
+            // Очищаем старые маркеры (кроме основного)
+            map.eachLayer((layer) => {
+                if (layer instanceof L.Marker && layer.getLatLng().lat !== CONFIG.center[0]) {
+                    map.removeLayer(layer);
+                }
+            });
+            
+            // Добавляем новые маркеры
+            buildings.forEach(building => {
+                const marker = L.marker(building.coords)
+                    .addTo(map)
+                    .bindPopup(createPopupContent(building));
+                
+                // При клике на маркер
+                marker.on('click', () => {
+                    addNoteToBuilding(building.id, building.name);
+                });
+            });
+        }
+        
+        // СОЗДАНИЕ СОДЕРЖИМОГО POPUP
+        function createPopupContent(building) {
+            const note = notes[building.id];
+            return `
+                <div style="min-width: 200px; padding: 8px;">
+                    <b>${building.name}</b>
+                    <p style="font-size: 12px; color: #666;">${building.address}</p>
+                    ${note ? `
+                        <div style="background: #f0f9ff; padding: 8px; border-radius: 6px; margin-top: 8px;">
+                            <b>📝 Заметка:</b>
+                            <p style="margin: 4px 0 0 0; font-size: 14px;">${note}</p>
+                        </div>
+                    ` : '<p style="color: #999; font-size: 12px;">Нет заметок</p>'}
+                    <button onclick="addNoteToBuilding('${building.id}', '${building.name}')"
+                            style="width:100%; padding:8px; margin-top:8px; background:#667eea; color:white; border:none; border-radius:6px;">
+                        📝 Добавить заметку
+                    </button>
+                </div>
+            `;
+        }
+        
+        // ОБНОВЛЕНИЕ СПИСКА ДОМОВ В SIDEBAR
+        function updateBuildingsList() {
+            const container = document.getElementById('buildings-list');
+            const buildings = [
+                { id: '1', name: 'Холмогорова 23', address: 'ул. Холмогорова, 23' },
+                { id: '2', name: 'Холмогорова 25', address: 'ул. Холмогорова, 25' },
+                { id: '3', name: 'Холмогорова 27', address: 'ул. Холмогорова, 27' },
+                { id: '4', name: 'Соседняя 12', address: 'ул. Соседняя, 12' },
+                { id: '5', name: 'Соседняя 14', address: 'ул. Соседняя, 14' }
+            ];
+            
+            container.innerHTML = buildings.map(building => `
+                <div class="building-card">
+                    <b>${building.name}</b>
+                    <p style="font-size: 12px; color: #666; margin: 4px 0;">${building.address}</p>
+                    ${notes[building.id] ? `
+                        <div style="background: #e7f5ff; padding: 6px; border-radius: 6px; font-size: 12px;">
+                            📝 ${notes[building.id]}
+                        </div>
+                    ` : ''}
+                    <button onclick="addNoteToBuilding('${building.id}', '${building.name}')"
+                            style="width:100%; padding:8px; margin-top:8px; background:#e9ecef; border:none; border-radius:6px; font-size:14px;">
+                        ✏️ Редактировать
+                    </button>
+                </div>
+            `).join('');
+        }
+        
+        // ФУНКЦИИ ИНТЕРФЕЙСА
+        function openSidebar() {
+            document.getElementById('sidebar').classList.add('active');
+        }
+        
+        function closeSidebar() {
+            document.getElementById('sidebar').classList.remove('active');
+        }
+        
+        function addNoteToBuilding(buildingId, buildingName) {
+            currentBuilding = { id: buildingId, name: buildingName };
+            document.getElementById('note-text').value = notes[buildingId] || '';
+            document.getElementById('note-form').classList.add('active');
+            closeSidebar();
+        }
+        
+        function closeNoteForm() {
+            document.getElementById('note-form').classList.remove('active');
+            currentBuilding = null;
+        }
+        
+        function saveNote() {
+            if (!currentBuilding) return;
+            
+            const text = document.getElementById('note-text').value.trim();
+            if (text) {
+                notes[currentBuilding.id] = text;
+                localStorage.setItem('courier-notes', JSON.stringify(notes));
+                
+                // Обновляем интерфейс
+                updateBuildingsList();
+                generateBuildings(); // Пересоздаем маркеры с новыми данными
+                
+                // Уведомление
+                alert(`Заметка для ${currentBuilding.name} сохранена!`);
+                closeNoteForm();
+            } else {
+                alert('Введите текст заметки');
+            }
+        }
+        
+        // ФУНКЦИЯ ДОБАВЛЕНИЯ НОВОГО ДОМА ВРУЧНУЮ
+        function addCustomBuilding() {
+            const name = prompt('Название дома (например, "Холмогорова 31"):');
+            if (name) {
+                alert('В реальном приложении здесь будет выбор места на карте. Пока добавьте заметку к существующим домам.');
+            }
+        }
+        
+        // ЗАГРУЗКА ПРИ ЗАПУСКЕ
+        document.addEventListener('DOMContentLoaded', function() {
+            initMap();
+            
+            // Назначаем кнопки
+            document.getElementById('menu-btn').onclick = openSidebar;
+            
+            // Слайдер радиуса (если добавите в HTML)
+            const slider = document.getElementById('radius-slider');
+            if (slider) {
+                slider.addEventListener('input', (e) => {
+                    const km = e.target.value;
+                    CONFIG.radius = km * 1000;
+                    circle.setRadius(CONFIG.radius);
+                    document.getElementById('radius-value').textContent = km;
+                    generateBuildings();
+                });
+            }
+        });
+        
+        // ДОПОЛНИТЕЛЬНЫЕ ФУНКЦИИ ДЛЯ РАСШИРЕНИЯ
+        function exportNotes() {
+            const dataStr = JSON.stringify(notes, null, 2);
+            const blob = new Blob([dataStr], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'courier-notes.json';
+            a.click();
+            alert('Заметки экспортированы в файл!');
+        }
+        
+        function importNotes() {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = 'application/json';
+            input.onchange = (e) => {
+                const file = e.target.files[0];
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    notes = JSON.parse(e.target.result);
+                    localStorage.setItem('courier-notes', JSON.stringify(notes));
+                    updateBuildingsList();
+                    generateBuildings();
+                    alert('Заметки загружены!');
+                };
+                reader.readAsText(file);
+            };
+            input.click();
+        }
+    </script>
+</body>
+</html>
